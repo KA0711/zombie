@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Zombie Apocalypse</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #080d0b;
+  color: white;
+  font-family: Arial, sans-serif;
+  touch-action: none;
+}
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+#hud {
+  position: fixed;
+  inset: 12px 12px auto 12px;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+  font-weight: bold;
+  text-shadow: 1px 2px 3px black;
+}
+.info {
+  background: #101a16cc;
+  border: 1px solid #8ca18f;
+  padding: 9px 12px;
+  border-radius: 9px;
+}
+#menu {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  background: linear-gradient(#07100ddd,#000e);
+  text-align: center;
+  z-index: 5;
+  padding: 20px;
+}
+h1 {
+  color: #b7f36a;
+  font-size: clamp(34px, 8vw, 65px);
+  text-shadow: 0 0 20px #72c72b;
+  margin-bottom: 5px;
+}
+button {
+  border: 2px solid #b7f36a;
+  color: white;
+  background: #243b24;
+  border-radius: 12px;
+  padding: 13px 18px;
+  font-size: 16px;
+  font-weight: bold;
+  margin: 5px;
+  cursor: pointer;
+}
+button:active { transform: scale(.94); background: #527c32; }
+#controls {
+  position: fixed;
+  inset: auto 0 15px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  padding: 0 15px;
+  pointer-events: none;
+}
+.pad, .actions {
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+  align-items: center;
+}
+#controls button {
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border-radius: 50%;
+  background: #17251dcc;
+  font-size: 20px;
+  touch-action: none;
+}
+#shoot { background: #7c2929dd !important; }
+#lookArea {
+  position: fixed;
+  inset: 20% 0 100px 35%;
+  z-index: 1;
+  touch-action: none;
+}
+#controls { z-index: 3; }
+#menu button { min-width: 190px; }
+#message {
+  position: fixed;
+  top: 45%;
+  width: 100%;
+  text-align: center;
+  font-size: 28px;
+  font-weight: bold;
+  color: #d9ff9c;
+  text-shadow: 2px 2px 5px black;
+  pointer-events: none;
+}
+@media (min-width: 800px) {
+  #controls { opacity: .75; }
+}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div class="info">❤️ Vida: <span id="life">100</span></div>
+  <div class="info">🌟 Estrelas: <span id="stars">0</span></div>
+  <div class="info">🧟 Fase: <span id="level">1</span></div>
+  <div class="info">🔫 <span id="weapon">Pistola</span></div>
+</div>
+
+<div id="message"></div>
+
+<div id="menu">
+  <h1>ZOMBIE<br>APOCALYPSE</h1>
+  <p>Sobreviva às hordas de zumbis!</p>
+  <p>🎯 Pegue estrelas e avance pelas fases.</p>
+  <button id="start">JOGAR</button>
+  <p>Computador: WASD para andar e mouse para olhar.</p>
+  <p>Celular: use os botões e arraste para olhar.</p>
+</div>
+
+<div id="lookArea"></div>
+
+<div id="controls">
+  <div class="pad">
+    <button id="left">◀</button>
+    <button id="forward">▲</button>
+    <button id="back">▼</button>
+    <button id="right">▶</button>
+  </div>
+  <div class="actions">
+    <button id="weaponBtn">🔫</button>
+    <button id="shoot">🎯</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+let W, H, zBuffer = [];
+function resize() {
+  W = canvas.width = innerWidth;
+  H = canvas.height = innerHeight;
+}
+addEventListener("resize", resize);
+resize();
+
+const map = [
+"111111111111111",
+"100000000000001",
+"101110001110101",
+"100010000010001",
+"101010111010101",
+"100000100000001",
+"101110101110101",
+"100000000000001",
+"101011101110101",
+"100010000010001",
+"101110111010101",
+"100000000000001",
+"111111111111111"
+];
+
+const player = {
+  x: 2.5, y: 2.5, angle: 0,
+  life: 100, stars: 0, level: 1,
+  weapon: 0, cooldown: 0
+};
+
+const weapons = ["Pistola", "Escopeta", "Raio"];
+let zombies = [];
+let stars = [];
+let running = false;
+let keys = {};
+let lastTime = 0;
+
+function wall(x,y) {
+  const mx = Math.floor(x), my = Math.floor(y);
+  return !map[my] || map[my][mx] !== "0";
+}
+
+function message(text) {
+  document.getElementById("message").textContent = text;
+  setTimeout(() => {
+    if (document.getElementById("message").textContent === text)
+      document.getElementById("message").textContent = "";
+  }, 1300);
+}
+
+function updateHUD() {
+  document.getElementById("life").textContent = player.life;
+  document.getElementById("stars").textContent = player.stars;
+  document.getElementById("level").textContent = player.level;
+  document.getElementById("weapon").textContent = weapons[player.weapon];
+}
+function castRay(angle) {
+  const step = 0.025;
+  let distance = 0;
+  let hitX = 0, hitY = 0;
+
+  while (distance < 20) {
+    distance += step;
+    hitX = player.x + Math.cos(angle) * distance;
+    hitY = player.y + Math.sin(angle) * distance;
+    if (wall(hitX, hitY)) break;
+  }
+
+  return { distance, x: hitX, y: hitY };
+}
+
+function drawWorld() {
+  const horizon = H * 0.48;
+
+  const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+  sky.addColorStop(0, "#101c20");
+  sky.addColorStop(1, "#53605a");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, horizon);
+
+  const floor = ctx.createLinearGradient(0, horizon, 0, H);
+  floor.addColorStop(0, "#45483b");
+  floor.addColorStop(1, "#111611");
+  ctx.fillStyle = floor;
+  ctx.fillRect(0, horizon, W, H - horizon);
+
+  const fov = Math.PI / 2.8;
+  const columns = Math.max(120, Math.floor(W / 3));
+  const strip = W / columns;
+  zBuffer = [];
+
+  for (let i = 0; i < columns; i++) {
+    const rayAngle = player.angle - fov / 2 + (i / columns) * fov;
+    const ray = castRay(rayAngle);
+    const corrected = ray.distance * Math.cos(rayAngle - player.angle);
+    zBuffer[i] = corrected;
+
+    const wallHeight = Math.min(H * 2, H * 0.85 / Math.max(0.08, corrected));
+    const shade = Math.max(35, 155 - corrected * 13);
+    const stripe = Math.floor(ray.x * 7 + ray.y * 5) % 2;
+
+    ctx.fillStyle = stripe
+      ? `rgb(${shade},${shade + 8},${shade - 5})`
+      : `rgb(${shade - 12},${shade - 5},${shade - 15})`;
+
+    ctx.fillRect(
+      i * strip,
+      horizon - wallHeight / 2,
+      strip + 1,
+      wallHeight
+    );
+  }
+
+  drawObjects(fov);
+  drawWeapon();
+}
+
+function drawObjects(fov) {
+  const objects = [];
+
+  zombies.forEach(z => objects.push({
+    x: z.x, y: z.y, type: "zombie", ref: z
+  }));
+
+  stars.forEach(s => objects.push({
+    x: s.x, y: s.y, type: "star", ref: s
+  }));
+
+  objects.sort((a,b) =>
+    Math.hypot(b.x-player.x,b.y-player.y) -
+    Math.hypot(a.x-player.x,a.y-player.y)
+  );
+
+  objects.forEach(obj => {
+    const dx = obj.x - player.x;
+    const dy = obj.y - player.y;
+    const distance = Math.hypot(dx, dy);
+    let angle = Math.atan2(dy, dx) - player.angle;
+
+    while (angle > Math.PI) angle -= Math.PI * 2;
+    while (angle < -Math.PI) angle += Math.PI * 2;
+
+    if (Math.abs(angle) > fov / 2 + 0.2) return;
+
+    const screenX = W / 2 + (angle / fov) * W;
+    const size = Math.min(H * 0.8, H * 0.7 / Math.max(0.15, distance));
+    const column = Math.floor(screenX / W * zBuffer.length);
+
+    if (column < 0 || column >= zBuffer.length) return;
+    if (distance > zBuffer[column] + 0.2) return;
+
+    const top = H * 0.48 - size * 0.48;
+
+    if (obj.type === "zombie") {
+      ctx.font = `${Math.floor(size * 0.75)}px Arial`;
+      ctx.textAlign = "center";
+      ctx.fillText("🧟", screenX, top + size * 0.8);
+    } else {
+      ctx.font = `${Math.floor(size * 0.55)}px Arial`;
+      ctx.textAlign = "center";
+      ctx.fillText("⭐", screenX, top + size * 0.65);
+    }
+  });
+}
+
+function drawWeapon() {
+  const names = ["🔫", "💥", "⚡"];
+  ctx.textAlign = "center";
+  ctx.font = `${Math.min(110, H * 0.14)}px Arial`;
+  ctx.fillText(names[player.weapon], W * 0.5, H * 0.94);
+
+  ctx.fillStyle = "#ffffff99";
+  ctx.fillRect(W/2 - 2, H/2 - 2, 4, 4);
+}
+
+function spawnWave() {
+  zombies = [];
+  stars = [];
+
+  const freeSpots = [];
+  for (let y = 1; y < map.length - 1; y++) {
+    for (let x = 1; x < map[y].length - 1; x++) {
+      if (map[y][x] === "0" &&
+          Math.hypot(x + .5 - player.x, y + .5 - player.y) > 3) {
+        freeSpots.push({x:x+.5,y:y+.5});
+      }
+    }
+  }
+
+  for (let i = 0; i < Math.min(3 + player.level * 2, 18); i++) {
+    const p = freeSpots.splice(
+      Math.floor(Math.random() * freeSpots.length), 1
+    )[0];
+    if (p) zombies.push({...p, hp: 1 + Math.floor(player.level / 3)});
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const p = freeSpots.splice(
+      Math.floor(Math.random() * freeSpots.length), 1
+    )[0];
+    if (p) stars.push({...p});
+  }
+}
+
+function movePlayer(dx, dy) {
+  const nx = player.x + dx;
+  const ny = player.y + dy;
+  if (!wall(nx, player.y)) player.x = nx;
+  if (!wall(player.x, ny)) player.y = ny;
+}
+
+function update(dt) {
+  if (!running) return;
+
+  const speed = 2.4 * dt;
+  let forward = 0, side = 0;
+
+  if (keys["w"] || keys["ArrowUp"] || keys["forward"]) forward++;
+  if (keys["s"] || keys["ArrowDown"] || keys["back"]) forward--;
+  if (keys["a"] || keys["left"]) side--;
+  if (keys["d"] || keys["right"]) side++;
+
+  const dx = (Math.cos(player.angle) * forward -
+              Math.sin(player.angle) * side) * speed;
+  const dy = (Math.sin(player.angle) * forward +
+              Math.cos(player.angle) * side) * speed;
+
+  movePlayer(dx, dy);
+
+  zombies.forEach(z => {
+    const distance = Math.hypot(z.x-player.x, z.y-player.y);
+    if (distance > 0.65) {
+      const step = 0.48 * dt;
+      const a = Math.atan2(player.y-z.y, player.x-z.x);
+      const nx = z.x + Math.cos(a)*step;
+      const ny = z.y + Math.sin(a)*step;
+      if (!wall(nx,z.y)) z.x = nx;
+      if (!wall(z.x,ny)) z.y = ny;
+    } else {
+      z.attack = (z.attack || 0) + dt;
+      if (z.attack > 1.2) {
+        player.life -= 5;
+        z.attack = 0;
+        updateHUD();
+        if (player.life <= 0) endGame();
+      }
+    }
+  });
+
+  stars = stars.filter(s => {
+    if (Math.hypot(s.x-player.x,s.y-player.y) < 0.65) {
+      player.stars++;
+      updateHUD();
+      message("+1 estrela!");
+      return false;
+    }
+    return true;
+  });
+
+  player.cooldown = Math.max(0, player.cooldown - dt);
+
+  if (zombies.length === 0) {
+    player.level++;
+    updateHUD();
+    message("FASE " + player.level + "!");
+    spawnWave();
+  }
+}
+function shoot() {
+  if (!running || player.cooldown > 0) return;
+
+  player.cooldown = player.weapon === 1 ? 0.8 : 0.35;
+
+  const range = player.weapon === 2 ? 9 : 7;
+  const spread = player.weapon === 1 ? 0.22 : 0.07;
+  let hits = 0;
+
+  zombies = zombies.filter(z => {
+    const dx = z.x - player.x;
+    const dy = z.y - player.y;
+    const distance = Math.hypot(dx,dy);
+    let angle = Math.atan2(dy,dx) - player.angle;
+
+    while (angle > Math.PI) angle -= Math.PI*2;
+    while (angle < -Math.PI) angle += Math.PI*2;
+
+    if (distance < range && Math.abs(angle) < spread) {
+      z.hp--;
+      hits++;
+      return z.hp > 0;
+    }
+    return true;
+  });
+
+  if (hits > 0) message("ACERTO!");
+}
+
+function changeWeapon() {
+  player.weapon = (player.weapon + 1) % weapons.length;
+  updateHUD();
+  message(weapons[player.weapon]);
+}
+
+function endGame() {
+  running = false;
+  document.getElementById("menu").style.display = "flex";
+  document.querySelector("#menu h1").innerHTML = "FIM DE JOGO";
+  document.querySelector("#menu p").textContent =
+    "Você chegou à fase " + player.level +
+    " e pegou " + player.stars + " estrelas!";
+  document.getElementById("start").textContent = "JOGAR NOVAMENTE";
+}
+
+function startGame() {
+  player.x = 2.5;
+  player.y = 2.5;
+  player.angle = 0;
+  player.life = 100;
+  player.stars = 0;
+  player.level = 1;
+  player.weapon = 0;
+  player.cooldown = 0;
+
+  updateHUD();
+  spawnWave();
+
+  running = true;
+  document.getElementById("menu").style.display = "none";
+  document.querySelector("#menu h1").innerHTML =
+    "ZOMBIE<br>APOCALYPSE";
+  document.getElementById("start").textContent = "JOGAR";
+  lastTime = performance.now();
+}
+
+function loop(now) {
+  const dt = Math.min((now-lastTime)/1000, 0.05);
+  lastTime = now;
+
+  if (running) {
+    update(dt);
+    drawWorld();
+  } else {
+    ctx.fillStyle = "#101812";
+    ctx.fillRect(0,0,W,H);
+  }
+
+  requestAnimationFrame(loop);
+}
+
+document.getElementById("start").addEventListener("click", startGame);
+
+document.getElementById("shoot").addEventListener("pointerdown", e => {
+  e.preventDefault();
+  shoot();
+});
+
+document.getElementById("weaponBtn").addEventListener("click", changeWeapon);
+
+const buttons = {
+  forward: "forward",
+  back: "back",
+  left: "left",
+  right: "right"
+};
+
+Object.entries(buttons).forEach(([id,key]) => {
+  const btn = document.getElementById(id);
+
+  btn.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    keys[key] = true;
+  });
+
+  ["pointerup","pointerleave","pointercancel"].forEach(event => {
+    btn.addEventListener(event, () => keys[key] = false);
+  });
+});
+
+addEventListener("keydown", e => {
+  keys[e.key.toLowerCase()] = true;
+  keys[e.key] = true;
+
+  if (e.key === " " ) shoot();
+  if (e.key === "1") { player.weapon = 0; updateHUD(); }
+  if (e.key === "2") { player.weapon = 1; updateHUD(); }
+  if (e.key === "3") { player.weapon = 2; updateHUD(); }
+  if (e.key === "q" || e.key === "Q") changeWeapon();
+});
+
+addEventListener("keyup", e => {
+  keys[e.key.toLowerCase()] = false;
+  keys[e.key] = false;
+});
+
+let lastMouseX = null;
+
+canvas.addEventListener("click", () => {
+  if (running && document.pointerLockElement !== canvas) {
+    canvas.requestPointerLock?.();
+  }
+});
+
+document.addEventListener("mousemove", e => {
+  if (!running) return;
+
+  if (document.pointerLockElement === canvas) {
+    player.angle += e.movementX * 0.003;
+  } else if (lastMouseX !== null) {
+    player.angle += (e.clientX-lastMouseX) * 0.003;
+  }
+
+  lastMouseX = e.clientX;
+});
+
+document.addEventListener("pointerlockchange", () => {
+  lastMouseX = null;
+});
+
+const lookArea = document.getElementById("lookArea");
+let touchX = null;
+
+lookArea.addEventListener("pointerdown", e => {
+  touchX = e.clientX;
+  lookArea.setPointerCapture(e.pointerId);
+});
+
+lookArea.addEventListener("pointermove", e => {
+  if (touchX === null) return;
+  const delta = e.clientX - touchX;
+  player.angle += delta * 0.008;
+  touchX = e.clientX;
+});
+
+function stopLook() {
+  touchX = null;
+}
+
+lookArea.addEventListener("pointerup", stopLook);
+lookArea.addEventListener("pointercancel", stopLook);
+
+updateHUD();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
